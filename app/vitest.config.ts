@@ -29,7 +29,7 @@ export default defineConfig({
     environment: 'node',
     // Fork patch (OP#3545): the app registers only claude-code by default;
     // the suite keeps covering every engine adapter.
-    env: { AGB_ENABLED_ENGINES: 'all' },
+    env: { AGB_ENABLED_ENGINES: 'all', AGB_ENABLE_UPDATES: '1' },
     globals: false,
     // Mock electron module so tests run outside Electron
     alias: {
