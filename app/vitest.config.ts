@@ -27,6 +27,9 @@ export default defineConfig({
     //   // @vitest-environment jsdom
     // pragma. The default is node so the existing pure-unit suite is unaffected.
     environment: 'node',
+    // Fork patch (OP#3545): the app registers only claude-code by default;
+    // the suite keeps covering every engine adapter.
+    env: { AGB_ENABLED_ENGINES: 'all' },
     globals: false,
     // Mock electron module so tests run outside Electron
     alias: {
