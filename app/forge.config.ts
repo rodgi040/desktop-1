@@ -118,7 +118,12 @@ const config: ForgeConfig = {
     extraResource: ['app-update.yml'],
   },
 
-  rebuildConfig: {},
+  // Fork patch (OP#3545): AGB_SKIP_REBUILD=node-pty[,other] skips native
+  // rebuilds for N-API modules that ship prebuilds (e.g. Windows hosts
+  // without the MSVC Spectre-mitigated libraries). Unset = upstream behaviour.
+  rebuildConfig: process.env.AGB_SKIP_REBUILD
+    ? { ignoreModules: process.env.AGB_SKIP_REBUILD.split(',').map((m) => m.trim()).filter(Boolean) }
+    : {},
 
   hooks: {
     // @electron-forge/plugin-vite excludes node_modules from the packaged app,

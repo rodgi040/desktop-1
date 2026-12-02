@@ -64,7 +64,7 @@ function parseArgs(argv) {
       continue;
     }
     if (arg === "--profile") {
-      profile = argv[++i];
+      profile = argv[++i] ?? null;
       continue;
     }
     if (arg?.startsWith("--profile=")) {
@@ -88,6 +88,11 @@ function parseArgs(argv) {
       continue;
     }
     promptParts.push(arg);
+  }
+
+  if (profile !== undefined && !/^[a-z0-9][a-z0-9-]{0,39}$/i.test(String(profile).trim())) {
+    console.error(`[run-task] ERROR: --profile needs a name matching [a-z0-9-]{1,40}, got ${JSON.stringify(profile ?? null)}`);
+    process.exit(2);
   }
 
   const prompt = promptParts.join(" ").trim() || process.env.PROMPT?.trim();

@@ -74,6 +74,15 @@ describe('agentProfiles (OP#3545)', () => {
     expect(AgentProfileStore.inDir(dir).get('s1')).toBe(DEFAULT_PROFILE);
   });
 
+  it('deletes a session entry and persists the removal', () => {
+    const dir = makeTempDir();
+    const store = AgentProfileStore.inDir(dir);
+    store.set('s1', 'james');
+    store.delete('s1');
+    store.delete('unknown');
+    expect(AgentProfileStore.inDir(dir).get('s1')).toBe(DEFAULT_PROFILE);
+  });
+
   it('rejects invalid names on set', () => {
     const store = AgentProfileStore.inDir(makeTempDir());
     expect(() => store.set('s1', 'no/slash')).toThrow(/invalid profile/);

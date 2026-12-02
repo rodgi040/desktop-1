@@ -817,19 +817,27 @@ app.whenReady().then(async () => {
     return sessionManager.getTermReplay(id);
   });
 
-  async function assertSessionEngineReady(id: string): Promise<string> {
-    let engineId = sessionManager.getSessionEngine(id) ?? DEFAULT_ENGINE_ID;
+  /**
+   * Fork patch (OP#3545): engines can be disabled via AGB_ENABLED_ENGINES.
+   * A stale picker choice or an old session pointing at a disabled engine
+   * falls back to the default engine (persisted) instead of failing every run.
+   * Used by start, resume and rerun so all paths see the same engine.
+   */
+  async function resolveSessionEngine(id: string): Promise<string> {
+    const engineId = sessionManager.getSessionEngine(id) ?? DEFAULT_ENGINE_ID;
     const { getAdapter } = await import('./hl/engines');
-    let adapter = getAdapter(engineId);
-    // Fork patch (OP#3545): engines can be disabled via AGB_ENABLED_ENGINES.
-    // A stale picker choice or an old session pointing at a disabled engine
-    // falls back to the default engine instead of failing every run.
-    if (!adapter && engineId !== DEFAULT_ENGINE_ID && getAdapter(DEFAULT_ENGINE_ID)) {
-      mainLogger.warn('main.session.engine.fallback', { id, from: engineId, to: DEFAULT_ENGINE_ID });
-      engineId = DEFAULT_ENGINE_ID;
-      sessionManager.setSessionEngine(id, engineId);
-      adapter = getAdapter(engineId);
+    if (getAdapter(engineId) || engineId === DEFAULT_ENGINE_ID || !getAdapter(DEFAULT_ENGINE_ID)) {
+      return engineId;
     }
+    mainLogger.warn('main.session.engine.fallback', { id, from: engineId, to: DEFAULT_ENGINE_ID });
+    sessionManager.setSessionEngine(id, DEFAULT_ENGINE_ID);
+    return DEFAULT_ENGINE_ID;
+  }
+
+  async function assertSessionEngineReady(id: string): Promise<string> {
+    const engineId = await resolveSessionEngine(id);
+    const { getAdapter } = await import('./hl/engines');
+    const adapter = getAdapter(engineId);
     if (!adapter) throw new Error(`unknown engine: ${engineId}`);
 
     const [installed, authed] = await Promise.all([adapter.probeInstalled(), adapter.probeAuthed()]);
@@ -1083,7 +1091,7 @@ app.whenReady().then(async () => {
       webContents = view.webContents;
     }
 
-    const engineId = sessionManager.getSessionEngine(validatedId) ?? DEFAULT_ENGINE_ID;
+    const engineId = await resolveSessionEngine(validatedId);
     await stampConfiguredSessionModel(validatedId, engineId, source);
     const abortController = sessionManager.resumeSession(validatedId, validatedPrompt, { attachmentTurnIndex });
     if (resumeAttachments.length > 0) {
@@ -1248,8 +1256,11 @@ app.whenReady().then(async () => {
     submitTask: async (payload) => {
       const validatedPrompt = assertString(payload.prompt, 'prompt', 10000);
       const engineId = payload.engine == null ? DEFAULT_ENGINE_ID : assertString(payload.engine, 'engine', 50);
+      const { getAdapter } = await import('./hl/engines');
+      if (!getAdapter(engineId)) throw new Error(`engine not enabled: ${engineId}`);
       const profile = payload.profile == null ? null : normalizeProfileName(payload.profile);
       if (payload.profile != null && !profile) throw new Error('invalid profile name');
+      if (profile && !agentProfilesEnabled()) throw new Error('agent profiles are disabled (AGB_AGENT_PROFILES=0)');
       mainLogger.info('main.localTask.submit', {
         promptLength: validatedPrompt.length,
         engineId,
@@ -1258,7 +1269,14 @@ app.whenReady().then(async () => {
 
       const id = sessionManager.createSession(validatedPrompt);
       sessionManager.setSessionEngine(id, engineId);
-      if (profile) agentProfileStore.set(id, profile);
+      if (profile) {
+        try {
+          agentProfileStore.set(id, profile);
+        } catch (err) {
+          sessionManager.deleteSession(id);
+          throw err;
+        }
+      }
       captureEvent('session_created', {
         source: 'local-task-server',
         engine: engineId,
@@ -1413,7 +1431,7 @@ app.whenReady().then(async () => {
     terminateActiveRunControl(validatedId);
     browserPool.destroy(validatedId, shellWindow ?? undefined);
 
-    const engineId = sessionManager.getSessionEngine(validatedId) ?? DEFAULT_ENGINE_ID;
+    const engineId = await resolveSessionEngine(validatedId);
     await stampConfiguredSessionModel(validatedId, engineId, 'rerun');
     const abortController = sessionManager.rerunSession(validatedId, kickoffOverride);
     const kickoffPrompt = sessionManager.getInitialPrompt(validatedId) ?? session.prompt;
@@ -1524,6 +1542,7 @@ app.whenReady().then(async () => {
     terminateActiveRunControl(validatedId);
     browserPool.destroy(validatedId, shellWindow ?? undefined);
     sessionManager.deleteSession(validatedId);
+    agentProfileStore.delete(validatedId);
   });
 
   /**

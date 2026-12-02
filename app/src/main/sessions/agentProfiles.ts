@@ -83,6 +83,12 @@ export class AgentProfileStore {
     return this.map[sessionId] ?? DEFAULT_PROFILE;
   }
 
+  delete(sessionId: string): void {
+    if (!(sessionId in this.map)) return;
+    delete this.map[sessionId];
+    this.save();
+  }
+
   set(sessionId: string, profile: string): void {
     const name = normalizeProfileName(profile);
     if (!name) throw new Error(`invalid profile name: ${profile}`);
