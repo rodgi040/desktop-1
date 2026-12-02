@@ -52,7 +52,8 @@ if (process.platform === 'linux') {
   appendChromiumFeatures('enable-features', ['GlobalShortcutsPortal']);
 }
 
-app.setName('Browser Use');
+// Fork patch (OP#3634): own name -> own userData, installs beside upstream.
+app.setName('Browser Use ADA');
 
 // ---------------------------------------------------------------------------
 // Isolated userData override.
@@ -71,7 +72,7 @@ if (resolvedUserData.value) {
 // endpoint wired yet; users can zip the Crashpad dir and attach to
 // bug reports.
 crashReporter.start({
-  productName: 'Browser Use',
+  productName: 'Browser Use ADA',
   companyName: 'Browser Use',
   submitURL: '',
   uploadToServer: false,
@@ -88,7 +89,7 @@ app.on('second-instance', handleSecondInstanceLaunch);
 // Populate the native About dialog (macOS + Linux) instead of showing the
 // default Electron panel with no branding.
 app.setAboutPanelOptions({
-  applicationName: 'Browser Use',
+  applicationName: 'Browser Use ADA',
   applicationVersion: app.getVersion(),
   copyright: '© 2026 Browser Use',
   website: 'https://github.com/browser-use/desktop',

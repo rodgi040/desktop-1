@@ -198,10 +198,21 @@ function getVersionFromArgs(args: unknown[]): string | undefined {
 }
 
 /**
+ * Fork patch (OP#3634): the update feed points at upstream browser-use/desktop,
+ * whose releases would silently replace this fork and drop its patches. Updates
+ * stay off unless AGB_ENABLE_UPDATES=1|true|on is set. Exported for tests.
+ */
+export function forkUpdatesDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const flag = (env.AGB_ENABLE_UPDATES ?? '').trim().toLowerCase();
+  return !(flag === '1' || flag === 'true' || flag === 'on');
+}
+
+/**
  * Return true when auto-update should be skipped (dev / non-packaged /
  * non-production). Exported for tests.
  */
 export function shouldSkipUpdates(): boolean {
+  if (forkUpdatesDisabled()) return true;
   if (!app.isPackaged) return true;
   if (process.env.NODE_ENV && process.env.NODE_ENV !== 'production') return true;
   return false;
@@ -407,6 +418,9 @@ export function supportsUpdates(platform = process.platform, env: NodeJS.Process
 }
 
 function getUpdateUnavailableMessage(platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  if (forkUpdatesDisabled(env)) {
+    return 'In-app updates are disabled in this fork build (set AGB_ENABLE_UPDATES=1 to enable).';
+  }
   if (shouldSkipUpdates()) {
     return 'In-app updates are available after installing a packaged release build.';
   }
@@ -443,7 +457,8 @@ function normalizeVersion(version: string): string {
   return version.trim().replace(/^v/i, '');
 }
 
-async function fetchLatestReleaseVersion(): Promise<string | null> {
+async function fetchLatestReleaseVersion(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  if (forkUpdatesDisabled(env)) return null;
   if (typeof fetch !== 'function') return null;
   try {
     const res = await fetch(LATEST_RELEASE_API_URL, {
@@ -465,9 +480,9 @@ export async function getUpdateRuntimeInfo(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<UpdateRuntimeInfo> {
   const version = app.getVersion();
-  const latestVersion = await fetchLatestReleaseVersion();
+  const latestVersion = await fetchLatestReleaseVersion(env);
   const updateSupported = supportsUpdates(platform, env);
-  const canDownloadUpdate = app.isPackaged && updateSupported && !(env.NODE_ENV && env.NODE_ENV !== 'production');
+  const canDownloadUpdate = !forkUpdatesDisabled(env) && app.isPackaged && updateSupported && !(env.NODE_ENV && env.NODE_ENV !== 'production');
   return {
     version,
     latestVersion,

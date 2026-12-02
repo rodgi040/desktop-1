@@ -221,6 +221,24 @@ describe('updater (Issue #202)', () => {
       expect(updater.shouldSkipUpdates()).toBe(false);
     });
 
+    it('fork: skips updates by default and only enables them with AGB_ENABLE_UPDATES (OP#3634)', async () => {
+      process.env.NODE_ENV = 'production';
+      const { updater } = await loadUpdaterFresh(true);
+      expect(updater.forkUpdatesDisabled({})).toBe(true);
+      expect(updater.forkUpdatesDisabled({ AGB_ENABLE_UPDATES: '0' })).toBe(true);
+      expect(updater.forkUpdatesDisabled({ AGB_ENABLE_UPDATES: '1' })).toBe(false);
+      expect(updater.forkUpdatesDisabled({ AGB_ENABLE_UPDATES: 'TRUE' })).toBe(false);
+      vi.stubEnv('AGB_ENABLE_UPDATES', '');
+      try {
+        expect(updater.shouldSkipUpdates()).toBe(true);
+        const info = await updater.getUpdateRuntimeInfo('win32', { NODE_ENV: 'production' });
+        expect(info.canDownloadUpdate).toBe(false);
+        expect(info.latestVersion).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it('supports macOS, Windows, and Linux AppImage update backends', async () => {
       const { updater } = await loadUpdaterFresh(false);
       expect(updater.supportsUpdates('darwin')).toBe(true);

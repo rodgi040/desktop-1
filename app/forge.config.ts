@@ -55,6 +55,33 @@ const runNpm = (args: string[], cwd: string): void => {
   execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, { cwd, stdio: 'inherit' });
 };
 
+// Fork patch (OP#3545/OP#3634): AGB_SKIP_REBUILD=node-pty[,other] skips native
+// rebuilds for N-API modules that ship prebuilds. Applies to Forge's own
+// rebuild and to the packageAfterPrune rebuild below. Unset = upstream.
+const SKIP_REBUILD_MODULES = (process.env.AGB_SKIP_REBUILD ?? '')
+  .split(',')
+  .map((m) => m.trim())
+  .filter(Boolean);
+const SKIP_REBUILD_OPTS: { ignoreModules?: string[] } = SKIP_REBUILD_MODULES.length
+  ? { ignoreModules: SKIP_REBUILD_MODULES }
+  : {};
+
+// Fork patch (OP#3634): extract-zip silently ends the process under Node 26 on
+// Windows, so packaging stops after "Finalizing package" with exit 0 and no
+// out/. AGB_UNZIP_WITH_SYSTEM_TAR=1 swaps @electron/packager's Electron-zip
+// extraction for the Windows tar.exe (bsdtar, reads zip). Unset = upstream.
+if (process.env.AGB_UNZIP_WITH_SYSTEM_TAR === '1' && process.platform === 'win32') {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const unzip = require('@electron/packager/dist/unzip') as {
+    extractElectronZip: (zipPath: string, targetDir: string) => Promise<void>;
+  };
+  const systemTar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+  unzip.extractElectronZip = async (zipPath, targetDir) => {
+    fs.mkdirSync(targetDir, { recursive: true });
+    execFileSync(systemTar, ['-xf', zipPath, '-C', targetDir], { stdio: 'inherit' });
+  };
+}
+
 function isViteOutputPath(file: string): boolean {
   const normalized = file.split(path.sep).join('/');
   if (normalized === '/.vite' || normalized.startsWith('/.vite/')) return true;
@@ -74,8 +101,9 @@ const config: ForgeConfig = {
     // `productName` was removed from ForgePackagerOptions in newer
     // @electron/packager; the field is now `name`. The runtime semantics
     // are identical: the bundled .app/.exe will be named after this.
-    name: 'Browser Use',
-    executableName: 'browser-use-desktop',
+    // Fork patch (OP#3634): own identity so the fork installs beside upstream.
+    name: 'Browser Use ADA',
+    executableName: 'browser-use-ada',
 
     // The Vite plugin expects packaged app contents to come only from .vite.
     // Production externals are installed back into the build path in the
@@ -110,7 +138,7 @@ const config: ForgeConfig = {
     }),
 
     // App metadata
-    appBundleId: 'com.browser-use.desktop',
+    appBundleId: 'com.browser-use.desktop.ada',
     appCategoryType: 'public.app-category.productivity',
     icon: 'assets/icon',   // Forge appends .icns on macOS automatically
     // electron-updater still reads process.resourcesPath/app-update.yml during
@@ -121,8 +149,8 @@ const config: ForgeConfig = {
   // Fork patch (OP#3545): AGB_SKIP_REBUILD=node-pty[,other] skips native
   // rebuilds for N-API modules that ship prebuilds (e.g. Windows hosts
   // without the MSVC Spectre-mitigated libraries). Unset = upstream behaviour.
-  rebuildConfig: process.env.AGB_SKIP_REBUILD
-    ? { ignoreModules: process.env.AGB_SKIP_REBUILD.split(',').map((m) => m.trim()).filter(Boolean) }
+  rebuildConfig: SKIP_REBUILD_OPTS.ignoreModules
+    ? SKIP_REBUILD_OPTS
     : {},
 
   hooks: {
@@ -136,12 +164,23 @@ const config: ForgeConfig = {
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
       const prodDeps = Object.keys(pkg.dependencies ?? {});
       if (prodDeps.length === 0) return;
-      runNpm(['install', '--omit=dev', '--no-package-lock', '--no-save', '--legacy-peer-deps', ...prodDeps], buildPath);
+      // Fork patch (OP#3634): AGB_PIN_PROD_DEPS_TO_LOCAL=1 installs exactly the
+      // versions in the local node_modules (the tested dev tree) instead of the
+      // package.json ranges, which can resolve to releases younger than the
+      // host's npm min-release-age. Unset = upstream (ranges).
+      const installSpecs = process.env.AGB_PIN_PROD_DEPS_TO_LOCAL === '1'
+        ? prodDeps.map((dep) => {
+          const local = path.join(__dirname, 'node_modules', dep, 'package.json');
+          if (!fs.existsSync(local)) throw new Error(`AGB_PIN_PROD_DEPS_TO_LOCAL: ${dep} is not installed locally`);
+          return `${dep}@${JSON.parse(fs.readFileSync(local, 'utf8')).version}`;
+        })
+        : prodDeps;
+      runNpm(['install', '--omit=dev', '--no-package-lock', '--no-save', '--legacy-peer-deps', ...installSpecs], buildPath);
       // npm install just built native modules against the host Node ABI.
       // Electron uses a different NODE_MODULE_VERSION, so rebuild them
       // against Electron's headers before asar packaging.
       const { rebuild } = await import('@electron/rebuild');
-      await rebuild({ buildPath, electronVersion, arch: process.arch });
+      await rebuild({ buildPath, electronVersion, arch: process.arch, ...SKIP_REBUILD_OPTS });
       // npm (like yarn) drops the executable bit off node-pty's spawn-helper.
       // Restore it on the packaged tree so `codex login` doesn't crash with
       // `posix_spawnp failed` the first time a user opens onboarding.
@@ -183,9 +222,9 @@ const config: ForgeConfig = {
     // native Windows autoUpdater. Authenticode signing is optional and injected
     // by CI via WINDOWS_SIGN_WITH_PARAMS when a certificate pipeline exists.
     new MakerSquirrel({
-      name: 'browser_use_desktop',
-      title: 'Browser Use',
-      setupExe: 'Browser-Use-Setup.exe',
+      name: 'browser_use_ada',
+      title: 'Browser Use ADA',
+      setupExe: 'Browser-Use-ADA-Setup.exe',
       setupIcon: WINDOWS_ICON_PATH,
       noMsi: true,
       ...(WINDOWS_SIGN_WITH_PARAMS ? { signWithParams: WINDOWS_SIGN_WITH_PARAMS } : {}),
