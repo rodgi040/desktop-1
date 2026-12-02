@@ -25,7 +25,9 @@
     "vite": "6.4.6"
   },
   "overrides": {
-    "protobufjs": "7.6.6"
+    "protobufjs": "7.6.6",
+    "libsignal": "6.0.0",
+    "@electron/node-gyp": "10.2.0-electron.1"
   },
   "scripts": {
     "start": "electron-forge start",

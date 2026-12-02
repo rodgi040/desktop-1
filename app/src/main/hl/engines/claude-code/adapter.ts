@@ -128,6 +128,7 @@ const claudeCodeAdapter: EngineAdapter = {
       ...askBlockGuidanceLines(),
       "Use the `browser-harness-js` CLI for browser actions. Start with `browser-harness-js 'await connectToAssignedTarget()'`.",
       'Do not use old helpers.js convenience APIs for browser control.',
+      'Your view runs in its own browser profile. Read and write cookies or storage only through your attached target (Network.getCookies, Network.setCookie); never call Storage.getCookies/Storage.setCookies without a browserContextId and never open tabs via Target.createTarget, those reach another profile.',
       'Do not edit harness files unless the user asks or a confirmed Browser Harness JS defect blocks the task.',
     ];
     const skillIndex = buildSkillIndexPrompt(ctx.harnessDir);

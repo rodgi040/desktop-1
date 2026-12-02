@@ -27,7 +27,10 @@ function defaultUserDataDir(productName) {
 }
 
 function usage() {
-  console.error(`Usage: node app/scripts/run-task.mjs [--engine <id>] [--json] <prompt>
+  console.error(`Usage: node app/scripts/run-task.mjs [--engine <id>] [--profile <name>] [--json] <prompt>
+
+  --profile <name>  Agent browser profile ([a-z0-9-]{1,40}). Each profile keeps
+                    its own cookies and logins; default: "default".
 
 Submits a task to a running Browser Use Desktop app through the local control
 endpoint. Start the app first with: task up
@@ -36,6 +39,7 @@ endpoint. Start the app first with: task up
 
 function parseArgs(argv) {
   let engine;
+  let profile = process.env.BU_PROFILE;
   let json = false;
   let userDataDir = process.env.AGB_USER_DATA_DIR;
   let controlFile;
@@ -59,6 +63,14 @@ function parseArgs(argv) {
       engine = arg.slice("--engine=".length);
       continue;
     }
+    if (arg === "--profile") {
+      profile = argv[++i] ?? null;
+      continue;
+    }
+    if (arg?.startsWith("--profile=")) {
+      profile = arg.slice("--profile=".length);
+      continue;
+    }
     if (arg === "--user-data-dir") {
       userDataDir = argv[++i];
       continue;
@@ -78,13 +90,18 @@ function parseArgs(argv) {
     promptParts.push(arg);
   }
 
+  if (profile !== undefined && !/^[a-z0-9][a-z0-9-]{0,39}$/i.test(String(profile).trim())) {
+    console.error(`[run-task] ERROR: --profile needs a name matching [a-z0-9-]{1,40}, got ${JSON.stringify(profile ?? null)}`);
+    process.exit(2);
+  }
+
   const prompt = promptParts.join(" ").trim() || process.env.PROMPT?.trim();
   if (!prompt) {
     usage();
     process.exit(2);
   }
 
-  return { prompt, engine, json, userDataDir, controlFile };
+  return { prompt, engine, profile, json, userDataDir, controlFile };
 }
 
 function readControl(opts) {
@@ -112,6 +129,7 @@ async function main() {
     body: JSON.stringify({
       prompt: opts.prompt,
       engine: opts.engine,
+      profile: opts.profile || undefined,
     }),
   });
 
@@ -130,7 +148,7 @@ async function main() {
   if (opts.json) {
     console.log(JSON.stringify({ controlPath, ...body }, null, 2));
   } else {
-    console.log(`[run-task] submitted session=${body.id}`);
+    console.log(`[run-task] submitted session=${body.id} profile=${body.profile ?? "default"}`);
     console.log(`[run-task] inspect logs: task logs:session SESSION_ID=${body.id}`);
   }
 }

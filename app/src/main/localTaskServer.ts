@@ -2,12 +2,15 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
+import { normalizeProfileName } from './sessions/agentProfiles';
 
 export const LOCAL_TASK_CONTROL_FILE = 'local-task-server.json';
 
 export interface LocalTaskPayload {
   prompt: string;
   engine?: string;
+  /** Fork patch (OP#3545): agent browser profile, [a-z0-9-]{1,40}. */
+  profile?: string;
 }
 
 export interface LocalTaskServerOptions {
@@ -78,7 +81,7 @@ function parsePayload(raw: string): LocalTaskPayload {
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('request body must be an object');
   }
-  const obj = parsed as { prompt?: unknown; engine?: unknown };
+  const obj = parsed as { prompt?: unknown; engine?: unknown; profile?: unknown };
   if (typeof obj.prompt !== 'string' || obj.prompt.trim().length === 0) {
     throw new Error('prompt must be a non-empty string');
   }
@@ -89,9 +92,16 @@ function parsePayload(raw: string): LocalTaskPayload {
     throw new Error('engine must be a string up to 50 characters');
   }
   const engine = typeof obj.engine === 'string' ? obj.engine : undefined;
+  let profile: string | undefined;
+  if (obj.profile != null) {
+    const normalized = normalizeProfileName(obj.profile);
+    if (!normalized) throw new Error('profile must match [a-z0-9-]{1,40}');
+    profile = normalized;
+  }
   return {
     prompt: obj.prompt,
     engine,
+    ...(profile ? { profile } : {}),
   };
 }
 

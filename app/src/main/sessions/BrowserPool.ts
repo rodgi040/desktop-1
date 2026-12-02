@@ -1,4 +1,4 @@
-import { WebContentsView, nativeTheme, type BrowserWindow, type WebContents } from 'electron';
+import { WebContentsView, nativeTheme, type BrowserWindow, type Session, type WebContents } from 'electron';
 import { browserLogger } from '../logger';
 import { getWindowBackgroundColor } from '../themeMode';
 import type { TabInfo } from './types';
@@ -53,6 +53,12 @@ export class BrowserPool {
   private onNavigate?: (sessionId: string, url: string) => void;
   private onInterruptShortcut?: (sessionId: string) => boolean | void;
   private idleFreezeDelayMs: number;
+  /** Fork patch (OP#3545): returns the Electron partition for a session, or
+   *  null for upstream behaviour (session.defaultSession). */
+  private partitionResolver?: (sessionId: string) => string | null;
+  /** Called with each partition's Session before its first view loads, so
+   *  per-session setup (identity headers) reaches non-default partitions. */
+  private onPartitionSession?: (partition: string, ses: Session) => void;
 
   constructor(maxConcurrent = DEFAULT_MAX_CONCURRENT, opts: { idleFreezeDelayMs?: number } = {}) {
     this.maxConcurrent = maxConcurrent;
@@ -70,6 +76,14 @@ export class BrowserPool {
         try { entry.view.setBackgroundColor(color); } catch { /* view destroyed */ }
       }
     });
+  }
+
+  setPartitionResolver(resolver: (sessionId: string) => string | null): void {
+    this.partitionResolver = resolver;
+  }
+
+  setOnPartitionSession(listener: (partition: string, ses: Session) => void): void {
+    this.onPartitionSession = listener;
   }
 
   /** Register a listener that fires when a session's WebContents is gone
@@ -162,14 +176,20 @@ export class BrowserPool {
       maxConcurrent: this.maxConcurrent,
     });
 
+    const partition = this.partitionResolver?.(sessionId) ?? null;
     const view = new WebContentsView({
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
         backgroundThrottling: true,
+        ...(partition ? { partition } : {}),
       },
     });
+    if (partition) {
+      this.onPartitionSession?.(partition, view.webContents.session);
+      browserLogger.info('BrowserPool.partition', { sessionId, partition });
+    }
     // Without this, attach/detach during view swaps briefly paints black
     // (Chromium's default before the page commits its first frame).
     view.setBackgroundColor(getWindowBackgroundColor());

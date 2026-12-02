@@ -139,6 +139,7 @@ import { forwardAgentEvent } from './pill';
 // Session management
 import { SessionManager } from './sessions/SessionManager';
 import { BrowserPool } from './sessions/BrowserPool';
+import { AgentProfileStore, agentProfilesEnabled, normalizeProfileName, partitionForProfile } from './sessions/agentProfiles';
 import { SessionScreencast } from './sessions/SessionScreencast';
 import {
   snapshotResourceUsage,
@@ -211,6 +212,18 @@ const sessionManager = new SessionManager(path.join(app.getPath('userData'), 'se
 // to <userData>/harness/ on first run, preserves user edits on subsequent runs.
 bootstrapHarness();
 const browserPool = new BrowserPool();
+// Fork patch (OP#3545): every session runs in its own persistent profile
+// partition instead of session.defaultSession. See sessions/agentProfiles.ts.
+const agentProfileStore = AgentProfileStore.inDir(app.getPath('userData'));
+if (agentProfilesEnabled()) {
+  browserPool.setPartitionResolver((sessionId) => partitionForProfile(agentProfileStore.get(sessionId)));
+  const identityReadyPartitions = new Set<string>();
+  browserPool.setOnPartitionSession((partition, ses) => {
+    if (identityReadyPartitions.has(partition)) return;
+    identityReadyPartitions.add(partition);
+    registerBrowserIdentityHeaders(ses, partition);
+  });
+}
 const sessionScreencast = new SessionScreencast(browserPool);
 let interruptBrowserSessionFromShortcut: ((sessionId: string) => boolean) | null = null;
 const resourceMonitorContext: ResourceMonitorContext = {
@@ -280,10 +293,13 @@ function restorableResumeUrl(lastUrl: string | null | undefined): string {
   return 'about:blank';
 }
 
-function registerBrowserIdentityHeaders(): void {
+function registerBrowserIdentityHeaders(
+  ses: Electron.Session = session.defaultSession,
+  partition = 'default-session',
+): void {
   const identity = appBrowserIdentity;
-  session.defaultSession.setUserAgent(identity.userAgent, identity.acceptLanguageOverride);
-  session.defaultSession.webRequest.onBeforeSendHeaders(
+  ses.setUserAgent(identity.userAgent, identity.acceptLanguageOverride);
+  ses.webRequest.onBeforeSendHeaders(
     { urls: ['http://*/*', 'https://*/*'] },
     (details, callback) => {
       const requestHeaders = withBrowserIdentityHeaders(details.requestHeaders, identity);
@@ -291,6 +307,7 @@ function registerBrowserIdentityHeaders(): void {
     },
   );
   mainLogger.info('main.browserIdentity.headersRegistered', {
+    partition,
     userAgent: identity.userAgent,
     browser: 'Firefox',
     platform: identity.platformLabel,
@@ -800,8 +817,25 @@ app.whenReady().then(async () => {
     return sessionManager.getTermReplay(id);
   });
 
-  async function assertSessionEngineReady(id: string): Promise<string> {
+  /**
+   * Fork patch (OP#3545): engines can be disabled via AGB_ENABLED_ENGINES.
+   * A stale picker choice or an old session pointing at a disabled engine
+   * falls back to the default engine (persisted) instead of failing every run.
+   * Used by start, resume and rerun so all paths see the same engine.
+   */
+  async function resolveSessionEngine(id: string): Promise<string> {
     const engineId = sessionManager.getSessionEngine(id) ?? DEFAULT_ENGINE_ID;
+    const { getAdapter } = await import('./hl/engines');
+    if (getAdapter(engineId) || engineId === DEFAULT_ENGINE_ID || !getAdapter(DEFAULT_ENGINE_ID)) {
+      return engineId;
+    }
+    mainLogger.warn('main.session.engine.fallback', { id, from: engineId, to: DEFAULT_ENGINE_ID });
+    sessionManager.setSessionEngine(id, DEFAULT_ENGINE_ID);
+    return DEFAULT_ENGINE_ID;
+  }
+
+  async function assertSessionEngineReady(id: string): Promise<string> {
+    const engineId = await resolveSessionEngine(id);
     const { getAdapter } = await import('./hl/engines');
     const adapter = getAdapter(engineId);
     if (!adapter) throw new Error(`unknown engine: ${engineId}`);
@@ -1057,7 +1091,7 @@ app.whenReady().then(async () => {
       webContents = view.webContents;
     }
 
-    const engineId = sessionManager.getSessionEngine(validatedId) ?? DEFAULT_ENGINE_ID;
+    const engineId = await resolveSessionEngine(validatedId);
     await stampConfiguredSessionModel(validatedId, engineId, source);
     const abortController = sessionManager.resumeSession(validatedId, validatedPrompt, { attachmentTurnIndex });
     if (resumeAttachments.length > 0) {
@@ -1222,13 +1256,27 @@ app.whenReady().then(async () => {
     submitTask: async (payload) => {
       const validatedPrompt = assertString(payload.prompt, 'prompt', 10000);
       const engineId = payload.engine == null ? DEFAULT_ENGINE_ID : assertString(payload.engine, 'engine', 50);
+      const { getAdapter } = await import('./hl/engines');
+      if (!getAdapter(engineId)) throw new Error(`engine not enabled: ${engineId}`);
+      const profile = payload.profile == null ? null : normalizeProfileName(payload.profile);
+      if (payload.profile != null && !profile) throw new Error('invalid profile name');
+      if (profile && !agentProfilesEnabled()) throw new Error('agent profiles are disabled (AGB_AGENT_PROFILES=0)');
       mainLogger.info('main.localTask.submit', {
         promptLength: validatedPrompt.length,
         engineId,
+        profile: profile ?? 'default',
       });
 
       const id = sessionManager.createSession(validatedPrompt);
       sessionManager.setSessionEngine(id, engineId);
+      if (profile) {
+        try {
+          agentProfileStore.set(id, profile);
+        } catch (err) {
+          sessionManager.deleteSession(id);
+          throw err;
+        }
+      }
       captureEvent('session_created', {
         source: 'local-task-server',
         engine: engineId,
@@ -1238,11 +1286,11 @@ app.whenReady().then(async () => {
 
       try {
         await startSessionWithAgent(id);
-        return { id, started: true, engine: engineId };
+        return { id, started: true, engine: engineId, profile: profile ?? 'default' };
       } catch (err) {
         const error = (err as Error).message || 'Session start failed';
         mainLogger.warn('main.localTask.startFailed', { id, error });
-        return { id, started: false, engine: engineId, error };
+        return { id, started: false, engine: engineId, profile: profile ?? 'default', error };
       }
     },
   });
@@ -1383,7 +1431,7 @@ app.whenReady().then(async () => {
     terminateActiveRunControl(validatedId);
     browserPool.destroy(validatedId, shellWindow ?? undefined);
 
-    const engineId = sessionManager.getSessionEngine(validatedId) ?? DEFAULT_ENGINE_ID;
+    const engineId = await resolveSessionEngine(validatedId);
     await stampConfiguredSessionModel(validatedId, engineId, 'rerun');
     const abortController = sessionManager.rerunSession(validatedId, kickoffOverride);
     const kickoffPrompt = sessionManager.getInitialPrompt(validatedId) ?? session.prompt;
@@ -1494,6 +1542,7 @@ app.whenReady().then(async () => {
     terminateActiveRunControl(validatedId);
     browserPool.destroy(validatedId, shellWindow ?? undefined);
     sessionManager.deleteSession(validatedId);
+    agentProfileStore.delete(validatedId);
   });
 
   /**
