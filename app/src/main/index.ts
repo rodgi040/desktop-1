@@ -96,6 +96,7 @@ app.setAboutPanelOptions({
 });
 
 import started from 'electron-squirrel-startup';
+import { stopTrackedHarnessRepls, trackedHarnessReplPorts } from './hl/harnessReplRegistry';
 import { createShellWindow } from './window';
 import { createTray, refreshTrayMenu } from './tray';
 // Track B — Pill + hotkeys
@@ -207,6 +208,7 @@ if (started) {
 let shellWindow: BrowserWindow | null = null;
 let onboardingWindow: BrowserWindow | null = null;
 let isQuitting = false;
+let harnessReplsStopped = false;
 
 const sessionManager = new SessionManager(path.join(app.getPath('userData'), 'sessions.db'));
 // Bootstrap the editable helpers harness — writes stock helpers.js + TOOLS.json
@@ -2103,8 +2105,21 @@ app.whenReady().then(async () => {
   // ---------------------------------------------------------------------------
   // Lifecycle hooks
   // ---------------------------------------------------------------------------
-  app.on('before-quit', async () => {
+  app.on('before-quit', async (event) => {
     isQuitting = true;
+    // Fork patch (OP#3634): stop detached browser-harness-js REPLs first.
+    // Quit is held once until they answered (max ~1 s), then re-issued; the
+    // cleanup below runs on that second pass only.
+    if (!harnessReplsStopped && trackedHarnessReplPorts().length > 0) {
+      event.preventDefault();
+      harnessReplsStopped = true;
+      void stopTrackedHarnessRepls()
+        .then((results) => mainLogger.info('main.beforeQuit.harnessRepls', { results }))
+        .catch((err) => mainLogger.warn('main.beforeQuit.harnessReplsFailed', { error: (err as Error)?.message }))
+        .finally(() => app.quit());
+      return;
+    }
+    harnessReplsStopped = true;
     mainLogger.info('main.beforeQuit', { msg: 'Aborting active agents' });
     for (const [task_id, ctrl] of activeAgents) {
       mainLogger.info('main.beforeQuit.abortAgent', { task_id });
