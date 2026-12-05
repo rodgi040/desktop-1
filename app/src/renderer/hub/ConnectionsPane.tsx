@@ -109,6 +109,19 @@ export function ConnectionsPane({
   const opencodeLogo = useThemedAsset(opencodeLogoDark, opencodeLogoLight);
   const codexLogo = useThemedAsset(codexLogoDark, codexLogoLight);
   const browserCodeProviderLogos = useBrowserCodeProviderLogos();
+  // Fork patch (OP#3634): hide engine cards whose engine is not registered
+  // (AGB_ENABLED_ENGINES). null = unknown -> show everything (upstream).
+  const [registeredEngines, setRegisteredEngines] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const list = window.electronAPI?.sessions?.listEngines;
+    if (!list) return;
+    void list()
+      .then((engines) => { if (!cancelled) setRegisteredEngines(new Set(engines.map((e) => e.id))); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const engineVisible = (id: string): boolean => registeredEngines === null || registeredEngines.has(id);
   const [waStatus, setWaStatus] = useState<WaStatus>('disconnected');
   const [waIdentity, setWaIdentity] = useState<string | null>(null);
   const [waDetail, setWaDetail] = useState<string | undefined>();
@@ -817,6 +830,7 @@ export function ConnectionsPane({
         )}
       </div>
 
+      {engineVisible('browsercode') && (
       <div className="conn-card" aria-busy={!browserCodeLoaded && browserCodeStatus.providers.length === 0}>
         <div className="conn-card__header">
           <img className="conn-card__icon conn-card__icon--contain" src={opencodeLogo} alt="" />
@@ -972,7 +986,9 @@ export function ConnectionsPane({
           </div>
         )}
       </div>
+      )}
 
+      {engineVisible('codex') && (
       <div className="conn-card" aria-busy={openaiLoading}>
         <div className="conn-card__header">
           <img
@@ -1125,6 +1141,7 @@ export function ConnectionsPane({
           </div>
         )}
       </div>
+      )}
       </section>
 
       <section

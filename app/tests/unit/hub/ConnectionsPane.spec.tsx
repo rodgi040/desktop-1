@@ -276,3 +276,41 @@ describe('ConnectionsPane provider loading', () => {
     act(() => root.unmount());
   });
 });
+
+describe('ConnectionsPane engine filter (OP#3634)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  function withEngines(ids: string[]): void {
+    installElectronApi();
+    const api = (window as unknown as { electronAPI: { sessions: Record<string, unknown> } }).electronAPI;
+    api.sessions.listEngines = vi.fn(async () => ids.map((id) => ({ id, displayName: id, binaryName: id })));
+  }
+
+  const cardNames = (container: HTMLElement): string[] =>
+    Array.from(container.querySelectorAll<HTMLElement>('.conn-card__name')).map((n) => n.textContent ?? '');
+
+  it('hides OpenAI/Codex and BrowserCode cards when only claude-code is registered', async () => {
+    withEngines(['claude-code']);
+    const { container, root } = renderConnectionsPane();
+    await flush();
+
+    expect(cardNames(container)).toContain('Anthropic');
+    expect(cardNames(container)).not.toContain('OpenAI');
+    expect(cardNames(container)).not.toContain('BrowserCode');
+
+    act(() => root.unmount());
+  });
+
+  it('shows the cards of registered engines', async () => {
+    withEngines(['claude-code', 'codex', 'browsercode']);
+    const { container, root } = renderConnectionsPane();
+    await flush();
+
+    expect(cardNames(container)).toEqual(expect.arrayContaining(['Anthropic', 'OpenAI', 'BrowserCode']));
+
+    act(() => root.unmount());
+  });
+});
