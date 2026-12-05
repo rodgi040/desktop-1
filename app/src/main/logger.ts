@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { resolveUserDataDir } from './startup/cli';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -219,8 +220,13 @@ export class LoggerFactory {
   private readonly cache = new Map<string, ChannelLogger>();
 
   constructor(userDataPath?: string) {
+    // Fork patch (OP#3634): the module-level factory below is created at
+    // import time, before index.ts applies the userData override. Resolve the
+    // override (--user-data-dir / AGB_USER_DATA_DIR) here as well, so dev and
+    // test profiles log into their own userData instead of the default one.
     const base =
       userDataPath ??
+      resolveUserDataDir(process.argv, process.env).value ??
       (() => {
         try {
           // eslint-disable-next-line @typescript-eslint/no-require-imports
