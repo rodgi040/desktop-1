@@ -143,7 +143,8 @@ const config: ForgeConfig = {
     icon: 'assets/icon',   // Forge appends .icns on macOS automatically
     // electron-updater still reads process.resourcesPath/app-update.yml during
     // the download/install phase even when setFeedURL supplies the feed URL.
-    extraResource: ['app-update.yml'],
+    // Fork patch (OP#3634): tray icons live outside app.asar (see tray.ts).
+    extraResource: ['app-update.yml', 'assets/tray'],
   },
 
   // Fork patch (OP#3545): AGB_SKIP_REBUILD=node-pty[,other] skips native
