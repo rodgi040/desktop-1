@@ -78,6 +78,7 @@ declare global {
       useClaudeCode: () => Promise<{ subscriptionType: string | null }>;
       runClaudeLogin: () => Promise<{ ok: boolean; error?: string; stdout?: string }>;
       openClaudeLoginTerminal: () => Promise<{ opened: boolean; error?: string }>;
+      listEngines?: () => Promise<Array<{ id: string; displayName: string; binaryName: string }>>;
       detectCodex: () => Promise<{
         available: boolean;
         installed: boolean;
@@ -361,6 +362,16 @@ export function OnboardingApp() {
     error?: string | null;
   } | null>(null);
   const [usingCodex, setUsingCodex] = useState(false);
+  // Fork patch (OP#3634): hide the Codex card when the codex engine is not
+  // registered (AGB_ENABLED_ENGINES). Unknown -> shown (upstream behaviour).
+  const [codexEngineVisible, setCodexEngineVisible] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    void window.onboardingAPI.listEngines?.()
+      .then((engines) => { if (!cancelled) setCodexEngineVisible(engines.some((e) => e.id === 'codex')); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
   const [waitingForCodexLogin, setWaitingForCodexLogin] = useState(false);
   // Device-auth flow state: the URL the user visits + the one-time code they
   // paste. Populated by handleStartCodexLogin and cleared once auth completes.
@@ -616,9 +627,9 @@ export function OnboardingApp() {
   const claudeCodeReady = Boolean(claudeCode?.installed && claudeCode.authed);
   const codexReady = Boolean(codex?.installed && codex.authed);
   const hasUsableAnthropicKey = Boolean(claudeCode?.installed && apiKey.trim());
-  const hasUsableOpenaiKey = Boolean(codex?.installed && openaiKey.trim());
+  const hasUsableOpenaiKey = Boolean(codexEngineVisible && codex?.installed && openaiKey.trim());
 
-  const canContinueProviderSetup = claudeCodeReady || codexReady || hasUsableAnthropicKey || hasUsableOpenaiKey;
+  const canContinueProviderSetup = claudeCodeReady || (codexEngineVisible && codexReady) || hasUsableAnthropicKey || hasUsableOpenaiKey;
   const installingClaudeCode = installingEngines['claude-code'];
   const installingCodex = installingEngines.codex;
 
@@ -1195,7 +1206,7 @@ export function OnboardingApp() {
             )}
 
             {/* Codex — authed → selectable card. Click flips to configured state. */}
-            {codexReady && (
+            {codexEngineVisible && codexReady && (
               <div className="claude-code-card claude-code-card--selected">
                 <div className="claude-code-card__icon">
                   <img src={codexLogo} alt="" />
@@ -1211,7 +1222,7 @@ export function OnboardingApp() {
             )}
 
             {/* Codex not authed → same merged card pattern as Claude. */}
-            {codex && !codexReady && !usingCodex && (
+            {codexEngineVisible && codex && !codexReady && !usingCodex && (
               <div className="provider-card">
                 {codex.installed && (
                   <div className="provider-card__tabs" role="tablist">

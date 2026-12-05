@@ -16,7 +16,7 @@ aus der upstream-`yarn.lock` explizit installieren (jede prüft der Hook, transi
 `~/.npmrc`), mit `--no-save --legacy-peer-deps`. npm schreibt dabei die `yarn.lock` um: danach
 `git checkout -- yarn.lock`.
 
-npm 12 führt Install-Skripte von Dependencies nicht aus. Nötig sind danach von Hand:
+npm 12 führt Install-Skripte von Dependencies nicht aus. Das erledigt `scripts/windows-dev-setup.sh` (aus `app/`, `--check` nur prüfen). Von Hand wären das:
 
 ```sh
 # Electron-Binary aus dem Cache (electron/install.js läuft nicht)

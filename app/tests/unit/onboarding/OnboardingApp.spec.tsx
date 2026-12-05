@@ -164,3 +164,38 @@ describe('OnboardingApp provider installs', () => {
     act(() => root.unmount());
   });
 });
+
+describe('OnboardingApp engine filter (OP#3634)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('hides the Codex card when the codex engine is not registered', async () => {
+    installOnboardingApi({
+      listEngines: vi.fn(async () => [{ id: 'claude-code', displayName: 'Claude Code', binaryName: 'claude' }]),
+    } as Partial<OnboardingApi>);
+    const { container, root } = renderOnboarding();
+    await flush();
+
+    expect(container.textContent).toContain('Install Claude Code');
+    expect(container.textContent).not.toContain('Install Codex CLI');
+
+    act(() => root.unmount());
+  });
+
+  it('keeps the Codex card when the codex engine is registered', async () => {
+    installOnboardingApi({
+      listEngines: vi.fn(async () => [
+        { id: 'claude-code', displayName: 'Claude Code', binaryName: 'claude' },
+        { id: 'codex', displayName: 'Codex', binaryName: 'codex' },
+      ]),
+    } as Partial<OnboardingApi>);
+    const { container, root } = renderOnboarding();
+    await flush();
+
+    expect(container.textContent).toContain('Install Codex CLI');
+
+    act(() => root.unmount());
+  });
+});

@@ -90,6 +90,10 @@ const onboardingAPI = {
   openCodexLoginTerminal: (opts?: { deviceAuth?: boolean }): Promise<{ opened: boolean; error?: string; verificationUrl?: string; deviceCode?: string }> =>
     ipcRenderer.invoke('onboarding:open-codex-login-terminal', opts),
 
+  // Fork patch (OP#3634): registered engines, to hide cards of disabled ones.
+  listEngines: (): Promise<Array<{ id: string; displayName: string; binaryName: string }>> =>
+    ipcRenderer.invoke('sessions:list-engines'),
+
   installEngine: (engineId: 'claude-code' | 'codex'): Promise<{
     opened: boolean;
     completed?: boolean;
