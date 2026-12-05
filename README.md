@@ -51,6 +51,19 @@ Linux packages are built in Docker so local distro tools do not affect the outpu
 task linux:make:docker
 ```
 
+### Windows dev setup (fork, Node 26 + npm 12)
+
+npm 12 skips dependency install scripts and `electron/install.js` cannot extract under Node 26. After `npm install`,
+finish the setup from `app/` in Git Bash (uses only files already on disk, downloads nothing):
+
+```sh
+scripts/windows-dev-setup.sh          # extract cached Electron binary, provide 7z for Squirrel
+scripts/windows-dev-setup.sh --check  # report only, exit 1 if something is missing
+```
+
+Dev start: `env -u NoDefaultCurrentDirectoryInExePath NODE_INSTALLER=npm AGB_SKIP_REBUILD=node-pty node_modules/.bin/electron-forge start < <(tail -f /dev/null)`.
+Installer build and the meaning of each variable: [docs/fork-windows-installer.md](docs/fork-windows-installer.md).
+
 ## License
 
 MIT
