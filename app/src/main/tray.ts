@@ -19,8 +19,14 @@ export function refreshTrayMenu(): void {
   scheduleCurrentRebuild?.();
 }
 
+// Fork patch (OP#3634): packaged builds only ship .vite inside app.asar, so
+// assets/tray is copied as extraResource to <resources>/tray (forge.config).
+export function resolveTrayAssetDir(isPackaged: boolean, appPath: string, resourcesPath: string): string {
+  return isPackaged ? path.join(resourcesPath, 'tray') : path.resolve(appPath, 'assets', 'tray');
+}
+
 function trayAssetDir(): string {
-  return path.resolve(app.getAppPath(), 'assets', 'tray');
+  return resolveTrayAssetDir(app.isPackaged, app.getAppPath(), process.resourcesPath);
 }
 
 function getTrayIcon(): Electron.NativeImage {
